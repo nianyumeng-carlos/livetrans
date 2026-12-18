@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "livetrans"
+dynamic = ["version"]
+description = "实时电影字幕翻译：WASAPI 系统声音 → Whisper 多语言识别 → 悬浮双语字幕 / SRT"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "nianyumeng-carlos" }]
+keywords = [
+    "subtitles",
+    "translation",
+    "whisper",
+    "speech-to-text",
+    "windows",
+    "live-caption",
+]
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = [
+    "faster-whisper>=1.1.0",
+    "PyAudioWPatch>=0.2.12; sys_platform == 'win32'",
+    "soxr>=0.3.7",
+    "numpy>=1.24",
+    "requests>=2.31",
+    "tomli>=2.0; python_version < '3.11'",
+    "pillow>=10.1",
+    "arabic-reshaper>=3.0",
+    "python-bidi>=0.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "edge-tts>=7.0"]
+
+[project.scripts]
+livetrans = "livetrans.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/nianyumeng-carlos/livetrans"
+Repository = "https://github.com/nianyumeng-carlos/livetrans"
+
+[tool.setuptools.dynamic]
+version = { attr = "livetrans.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["livetrans*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

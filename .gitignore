@@ -1,0 +1,14 @@
+# Python / local environment
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Models, test audio and personal config (contains API key)
+models/
+samples/
+config.toml

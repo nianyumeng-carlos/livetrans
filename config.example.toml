@@ -1,0 +1,66 @@
+# livetrans 配置示例
+# 复制本文件为 config.toml 后按需修改；所有项都有默认值，留空即用默认。
+
+[audio]
+# 系统播放设备名的一部分。默认 "default" = 当前默认输出设备。
+# 用 `run.bat --list-devices` 查看完整列表，填 "扬声器" 或 "耳机" 之类即可。
+device = "default"
+chunk_ms = 20
+
+[vad]
+# 一句话最长多少秒会被强制切断（太长会增加延迟）
+max_segment_sec = 8.0
+# 停顿多久算一句话结束（越小字幕越快，但容易把句子切碎）
+end_silence_ms = 380
+
+[asr]
+# auto = 有 NVIDIA 显卡时用 large-v3-turbo，否则用 small
+# 也可以写 tiny / base / small / medium / large-v3 / large-v3-turbo
+model = "auto"
+# auto / cuda / cpu
+device = "auto"
+# auto / float16 / int8_float16 / int8 / float32
+compute_type = "auto"
+model_dir = "models"
+# auto / ja / en
+language = "auto"
+# 说话过程中显示灰色预览字幕（更“实时”，但会多占一点显卡）
+partial = true
+# 用 Silero VAD 复核每段是不是真的有人声，纯 BGM/音效片段直接丢弃
+silero_gate = true
+
+[translate]
+# auto：配置了 Key（下面任一种方式）就用 DeepSeek，否则用免费 Google 翻译
+# 可选 auto / deepseek / openai / google / none
+provider = "auto"
+target = "zh-CN"
+model = "deepseek-chat"
+base_url = "https://api.deepseek.com"
+# 方式一：Key 直接写在这里（最省事，注意别把本文件发给别人）
+# api_key = "sk-..."
+# 方式二：从环境变量读取（默认读 DEEPSEEK_API_KEY）
+api_key_env = "DEEPSEEK_API_KEY"
+# 带上前几句做上下文，翻译代词更准
+context_lines = 3
+
+[overlay]
+enabled = true
+# transparent = 无底色，文字带黑色描边（推荐，不挡画面）
+# bar = 半透明黑底字幕条
+style = "transparent"
+# 描边粗细（像素，1~4）
+outline_width = 2
+font_family = "Microsoft YaHei UI"
+# 字号（像素）
+trans_size = 34
+orig_size = 22
+# 同时显示几组台词（最新的一组在最下面）
+max_lines = 2
+# 距屏幕底部的距离（像素）
+bottom_margin = 90
+# 没有新台词多久后隐藏（秒）
+hold_seconds = 6.0
+# 是否显示原文
+show_original = true
+# 鼠标可以穿透字幕条，不挡点击
+click_through = true

@@ -1,0 +1,9 @@
+faster-whisper>=1.1.0
+PyAudioWPatch>=0.2.12
+soxr>=0.3.7
+numpy>=1.24
+requests>=2.31
+tomli>=2.0; python_version < "3.11"
+pillow>=10.1
+arabic-reshaper>=3.0
+python-bidi>=0.6

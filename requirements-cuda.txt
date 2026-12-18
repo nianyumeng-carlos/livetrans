@@ -1,0 +1,3 @@
+# CUDA runtime shipped as wheels so CTranslate2 works without a CUDA toolkit install.
+nvidia-cublas-cu12>=12.4
+nvidia-cudnn-cu12>=9.1
