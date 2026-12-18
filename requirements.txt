@@ -7,3 +7,4 @@ tomli>=2.0; python_version < "3.11"
 pillow>=10.1
 arabic-reshaper>=3.0
 python-bidi>=0.6
+pystray>=0.19

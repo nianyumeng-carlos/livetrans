@@ -217,6 +217,8 @@ class Overlay:
                     self._lines.clear()
                     self._partial = ""
                     dirty = True
+                elif kind == "refresh":
+                    dirty = True
                 elif kind == "toast":
                     self._toast = msg[1]
                     self._last_update = self._now()
@@ -262,8 +264,7 @@ class Overlay:
             self._shutdown()
             return
         if action == "original":
-            self._show_original = not self._show_original
-            self._last_update = self._now()
+            self.toggle_original()
         elif action == "bigger":
             self._resize_fonts(+2)
         elif action == "smaller":
@@ -330,3 +331,14 @@ class Overlay:
     # --------------------------------------------------------------- helpers
     def show_toast(self, text: str) -> None:
         self.post(("toast", text))
+
+    @property
+    def show_original(self) -> bool:
+        return self._show_original
+
+    def toggle_original(self) -> bool:
+        """Flip source-text visibility; safe to call from any thread."""
+        self._show_original = not self._show_original
+        self._last_update = self._now()
+        self.post(("refresh",))
+        return self._show_original

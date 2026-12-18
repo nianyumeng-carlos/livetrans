@@ -104,6 +104,9 @@ class LivePipeline:
         self.cfg = cfg
         self.asr = asr
         self.translator = translator
+        # Bumped by switch_translator(); translations from an older generation
+        # are dropped instead of being shown in the wrong target language.
+        self._mt_generation = 0
         self.sink = sink
         self.source = source or LoopbackSource(
             cfg.audio.device, cfg.audio.sample_rate, cfg.audio.chunk_ms
@@ -168,6 +171,17 @@ class LivePipeline:
             self.sink.clear()
             log.info("paused")
         return self.paused.is_set()
+
+    def switch_translator(self, translator: Translator) -> None:
+        """Swap in a translator for a new target language (thread-safe).
+
+        Bumping the generation drops queued / in-flight results from the old
+        translator, and a fresh context keeps old-language translations out
+        of the new prompt.
+        """
+        self.translator = translator
+        self._mt_generation += 1
+        self._context = deque(maxlen=max(1, self.cfg.translate.context_lines))
 
     # --------------------------------------------------------------- threads
     def _capture_loop(self) -> None:
@@ -329,7 +343,9 @@ class LivePipeline:
         language = result.language or self._language or "auto"
         context = list(self._context)
         try:
-            self._mt_q.put_nowait((line_id, result.text, language, context, asr_elapsed))
+            self._mt_q.put_nowait(
+                (line_id, result.text, language, context, asr_elapsed, self._mt_generation)
+            )
         except queue.Full:
             log.warning("translation queue full, dropping translation")
 
@@ -341,7 +357,7 @@ class LivePipeline:
                 continue
             if item is None:
                 break
-            line_id, text, language, context, asr_elapsed = item
+            line_id, text, language, context, asr_elapsed, generation = item
             started = time.perf_counter()
             try:
                 translation = self.translator.translate(text, language, context)
@@ -349,6 +365,9 @@ class LivePipeline:
                 log.exception("translation failed")
                 translation = ""
             elapsed = time.perf_counter() - started
+            if generation != self._mt_generation:
+                log.debug("dropped stale translation for line %s", line_id)
+                continue
             if translation:
                 self.sink.translation(line_id, translation)
                 self._context.append((text, translation))

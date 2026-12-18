@@ -35,10 +35,11 @@ dependencies = [
     "pillow>=10.1",
     "arabic-reshaper>=3.0",
     "python-bidi>=0.6",
+    "pystray>=0.19",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "edge-tts>=7.0"]
+dev = ["pytest>=8", "ruff>=0.6", "edge-tts>=7.0", "pyinstaller>=6.3"]
 
 [project.scripts]
 livetrans = "livetrans.__main__:main"

@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import site
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,21 +18,58 @@ from .config import AsrConfig
 log = logging.getLogger(__name__)
 
 
-def _prepare_cuda_dlls() -> None:
-    """Make pip-installed cuBLAS/cuDNN DLLs visible to CTranslate2."""
+_DLL_DIR_HANDLES: list = []
+
+
+def _cuda_dll_dirs() -> list[Path]:
+    """Folders that may contain cuBLAS / cuDNN DLLs.
+
+    Source installs find them in site-packages (``nvidia-*`` wheels).  A
+    packaged livetrans.exe looks next to itself instead: a portable ``cuda``
+    folder, ``nvidia`` wheels unpacked beside the exe, the ``.venv`` of the
+    source checkout it was built from, or ``LIVETRANS_CUDA_DIR``.
+    """
+    candidates: list[Path] = []
     try:
         bases = site.getsitepackages()
     except Exception:  # noqa: BLE001
         bases = []
     for base in bases:
         for rel in (("nvidia", "cublas", "bin"), ("nvidia", "cudnn", "bin")):
-            path = Path(base).joinpath(*rel)
-            if path.is_dir():
-                try:
-                    os.add_dll_directory(str(path))
-                except OSError:
-                    pass
-                os.environ["PATH"] = str(path) + os.pathsep + os.environ.get("PATH", "")
+            candidates.append(Path(base).joinpath(*rel))
+
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        extra = os.environ.get("LIVETRANS_CUDA_DIR")
+        if extra:
+            candidates.append(Path(extra))
+        rels = (
+            ("nvidia", "cublas", "bin"),
+            ("nvidia", "cudnn", "bin"),
+            ("cublas", "bin"),
+            ("cudnn", "bin"),
+        )
+        for root in (exe_dir / "cuda", exe_dir):
+            for rel in rels:
+                candidates.append(root.joinpath(*rel))
+        venv = exe_dir / ".venv" / "Lib" / "site-packages"
+        if venv.is_dir():
+            for rel in rels[:2]:
+                candidates.append(venv.joinpath(*rel))
+    return candidates
+
+
+def _prepare_cuda_dlls() -> None:
+    """Make pip-installed cuBLAS/cuDNN DLLs visible to CTranslate2."""
+    for path in _cuda_dll_dirs():
+        if not path.is_dir():
+            continue
+        try:
+            # Keep the handle alive: the directory is unregistered on GC.
+            _DLL_DIR_HANDLES.append(os.add_dll_directory(str(path)))
+        except (OSError, AttributeError):
+            pass
+        os.environ["PATH"] = str(path) + os.pathsep + os.environ.get("PATH", "")
 
 
 _prepare_cuda_dlls()

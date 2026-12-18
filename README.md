@@ -31,6 +31,7 @@
 - **GPU 加速 + CPU 兜底**：没有 N 卡也能跑（自动换成 small 模型）
 - **翻译可换**：DeepSeek（推荐，便宜且上下文翻得准）/ OpenAI 兼容接口 / 免费 Google
 - **顺带能离线转字幕**：把整部电影丢进去，输出双语 `.srt`
+- **托盘版 exe**：单个 `livetrans.exe` 双击即用，不弹黑框，驻留系统托盘；右键菜单切目标语言、暂停、显示原文、字号、退出
 
 ## 支持的语言
 
@@ -76,6 +77,36 @@ run.bat --list-languages        :: 列出全部代码
 
 > 第一次启动会下载 Whisper 模型，视网络 1~10 分钟；之后再启动只要 2~3 秒。
 > 国内网络如果 HuggingFace 下载很慢，先执行 `set HF_ENDPOINT=https://hf-mirror.com` 再运行。
+
+## 用打包好的 .exe（推荐，托盘版）
+
+Release 里提供了单文件 `livetrans.exe`（Windows 10/11 64 位，内置 Python 和全部依赖）：
+
+1. 把 `livetrans.exe` 放到项目根目录，也就是和 `config.toml`、`models\` 同一层（**已配好 Key 和模型的源码目录可直接用**）
+2. 双击启动：不会弹出命令行黑框，只出现托盘图标和屏幕底部的字幕条
+3. 右键托盘图标，菜单里可以：
+   - **目标语言** → 32 种语言单选，**立即生效**，并写回 `config.toml` 记住下次启动的选择
+   - **暂停识别 / 继续识别**（左键单击托盘图标也是这个快捷键）
+   - **显示原文** 勾选 / 取消（只看译文）
+   - **字幕字号** → 放大 / 缩小
+   - **退出 livetrans**
+
+说明：
+
+- 同一时间只允许运行一个实例，重复双击会提示「已在运行」。
+- exe 旁边的 `config.toml` 是它的配置；没有 `config.toml` 时用默认配置（Google 免费翻译 + 自动模型，首次会下载 Whisper 模型）。
+- 日志写在 exe 旁边的 `livetrans.log`（写不了就放 `%LOCALAPPDATA%\livetrans\livetrans.log`），排查问题先看它。
+- exe **没有内置约 2 GB 的 NVIDIA CUDA 运行库**：为了不把 exe 撑到 2 GB 以上，它会在 exe 旁边找 `cuda\` 或 `nvidia\` 文件夹、`.venv\Lib\site-packages\nvidia\`（源码目录里的 exe 会自动用到），或用环境变量 `LIVETRANS_CUDA_DIR` 指定；都找不到时自动退回 CPU（`small` 模型）。
+- 命令行参数照样可用，例如 `livetrans.exe --to en`、`livetrans.exe --lang ja`、`livetrans.exe --no-tray`、`livetrans.exe --list-devices`（带参数时在终端里运行才能看到输出）。
+
+### 自己构建 exe
+
+```bat
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\pyinstaller livetrans.spec --noconfirm --clean
+```
+
+输出为 `dist\livetrans.exe`。把 `config.toml` 和 `models\` 放到 exe 同目录即可离线使用。
 
 ## 快捷键
 
@@ -174,6 +205,7 @@ run.bat --lang ja              :: 锁定日语（auto 为自动识别，支持 9
 run.bat --to en                :: 翻译成英语（默认 zh-CN；支持 32 种目标语言）
 run.bat --list-languages       :: 列出全部源语言 / 目标语言
 run.bat --no-overlay           :: 不显示悬浮窗，字幕打印在终端
+run.bat --no-tray              :: 不创建托盘图标（只保留悬浮字幕 + 热键）
 run.bat --list-devices         :: 列出可用播放设备
 run.bat --audio-device 耳机     :: 指定从哪个输出设备抓声音
 run.bat --test-translate       :: 检查翻译 Key 是否配置成功
@@ -283,9 +315,12 @@ livetrans/
   translate.py   DeepSeek / OpenAI 兼容 / Google
   render.py      Pillow 多字体字幕渲染（含 RTL 排版）
   overlay.py     Tk 悬浮字幕 + Win32 鼠标穿透 + 全局热键
+  tray.py        系统托盘图标与右键菜单
   pipeline.py    实时管线与离线 SRT
   srt.py         SRT 写出
   __main__.py    命令行入口
+assets/          托盘 / exe 图标
 scripts/         开发 / 诊断辅助脚本
+livetrans.spec   PyInstaller 打包配置（单文件、无控制台窗口）
 tests/           单元测试
 ```

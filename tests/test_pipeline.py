@@ -136,3 +136,22 @@ def test_pause_clears_sink() -> None:
         assert pipeline.toggle_pause() is False
     finally:
         pipeline.stop()
+
+
+def test_switch_translator_resets_context_and_generation() -> None:
+    cfg = Config()
+    cfg.translate.context_lines = 3
+    old_translator = FakeTranslator()
+    pipeline = LivePipeline(cfg, FakeAsr(), old_translator, RecordingSink(), source=FakeSource())
+    pipeline._context.append(("古い文", "旧句子"))
+
+    new_translator = FakeTranslator()
+    pipeline.switch_translator(new_translator)
+
+    assert pipeline.translator is new_translator
+    assert pipeline._mt_generation == 1
+    assert len(pipeline._context) == 0
+    assert pipeline._context.maxlen == 3
+
+    pipeline.switch_translator(old_translator)
+    assert pipeline._mt_generation == 2

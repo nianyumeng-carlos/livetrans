@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -40,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p.add_argument("--no-overlay", dest="overlay", action="store_false", help="不显示悬浮字幕，只输出到终端")
     p.add_argument("--no-partial", dest="partial", action="store_false", help="关闭实时预览文本")
+    p.add_argument("--no-tray", dest="tray", action="store_false", help="不创建系统托盘图标")
     p.add_argument("--list-devices", action="store_true", help="列出可用的系统声音设备后退出")
     p.add_argument("--test-translate", action="store_true", help="测试翻译接口 / API Key 是否配置成功")
     p.add_argument("--diagnose", action="store_true", help="采集一段音频，检查设备/电平/人声/识别是否正常")
@@ -52,14 +55,29 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    _ensure_std_streams()
     _setup_logging(args.verbose)
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001
         pass
 
+    exe_dir = _exe_dir()
     try:
-        cfg = Config.load(args.config)
+        if args.config:
+            cfg = Config.load(args.config)
+        elif exe_dir is not None:
+            # A packaged exe keeps config.toml (and models/) next to itself,
+            # regardless of the working directory it was launched from.
+            exe_config = exe_dir / "config.toml"
+            if exe_config.is_file():
+                cfg = Config.load(exe_config)
+            else:
+                cfg = Config.load(None)
+                cfg.base_dir = exe_dir
+                log.warning("未找到 %s，使用默认设置", exe_config)
+        else:
+            cfg = Config.load(None)
     except Exception as exc:  # noqa: BLE001
         log.error("读取配置失败: %s", exc)
         return 2
@@ -94,6 +112,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.demo:
         return _run_demo(cfg)
 
+    # Claim the single-instance slot before the (slow) Whisper load so a
+    # second launch answers immediately instead of loading a model first.
+    if args.input is None and not args.diagnose and not _acquire_instance_lock():
+        _warn_already_running()
+        return 0
+
     from .asr import WhisperEngine
 
     try:
@@ -109,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.input:
         return _run_file(cfg, asr, args)
 
-    return _run_live(cfg, asr)
+    return _run_live(cfg, asr, tray=args.tray)
 
 
 def _run_diagnose(cfg: Config, asr, seconds: float) -> int:  # noqa: ANN001
@@ -210,10 +234,54 @@ def _run_diagnose(cfg: Config, asr, seconds: float) -> int:  # noqa: ANN001
     return 0
 
 
+_instance_lock_handle = None
+
+
+def _acquire_instance_lock() -> bool:
+    """Only one live instance per user session (named Win32 mutex)."""
+    global _instance_lock_handle
+    if sys.platform != "win32":
+        return True
+    if _instance_lock_handle is not None:
+        return True
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        handle = kernel32.CreateMutexW(None, False, "Local\\livetrans-single-instance")
+        if not handle:
+            return True
+        _instance_lock_handle = handle
+        return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _warn_already_running() -> None:
+    log.warning("livetrans 已经在运行（请查看系统托盘）")
+    if getattr(sys, "frozen", False):
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(
+                None, "livetrans 已在运行，请在系统托盘中查看。", "livetrans", 0x40
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+
 # ---------------------------------------------------------------------------
-def _run_live(cfg: Config, asr) -> int:  # noqa: ANN001
+def _run_live(cfg: Config, asr, tray: bool = True) -> int:  # noqa: ANN001
+    from dataclasses import replace
+
     from .pipeline import ConsoleSink, LivePipeline, OverlaySink
     from .translate import make_translator
+
+    if not _acquire_instance_lock():
+        _warn_already_running()
+        return 0
 
     translator = make_translator(cfg.translate)
     log.info(
@@ -255,21 +323,76 @@ def _run_live(cfg: Config, asr) -> int:  # noqa: ANN001
         overlay._shutdown()
         return 4
 
+    pause_lock = threading.Lock()
+
+    def toggle_pause() -> None:
+        with pause_lock:
+            paused = pipeline.toggle_pause()
+        overlay.post(("toast", "⏸ 已暂停（Ctrl+Alt+P 继续）" if paused else "▶ 继续"))
+
+    def switch_target(code: str) -> None:
+        """Swap the translator for a new target language (all threads)."""
+        from .languages import target_label
+
+        if code == cfg.translate.target:
+            return
+        try:
+            new_translator = make_translator(replace(cfg.translate, target=code))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("切换目标语言失败: %s", exc)
+            return
+        cfg.translate.target = code
+        pipeline.switch_translator(new_translator)
+        saved = cfg.save_target(code)
+        log.info(
+            "target language switched: %s (%s), engine=%s%s",
+            target_label(code),
+            code,
+            new_translator.name,
+            "" if saved else " (not saved to config.toml)",
+        )
+        overlay.post(("clear",))
+        overlay.post(("toast", f"目标语言已切换：{target_label(code)}"))
+
+    tray_ctrl = None
+
     def on_action(action: str) -> None:
         if action == "pause":
-            paused = pipeline.toggle_pause()
-            overlay.post(("toast", "⏸ 已暂停（Ctrl+Alt+P 继续）" if paused else "▶ 继续"))
+            toggle_pause()
         elif action == "quit":
             pipeline.stop()
+        if tray_ctrl is not None:
+            tray_ctrl.notify_action(action)
 
     overlay.on_action = on_action
-    log.info("悬浮字幕已启动：播放视频即可。Ctrl+Alt+P 暂停，Ctrl+Alt+O 原文，Ctrl+Alt+Q 退出")
+
+    if tray:
+        from .tray import TrayController
+
+        tray_ctrl = TrayController(
+            get_target=lambda: cfg.translate.target,
+            on_target=switch_target,
+            is_paused=pipeline.paused.is_set,
+            on_pause=toggle_pause,
+            get_show_original=lambda: overlay.show_original,
+            on_toggle_original=overlay.toggle_original,
+            on_resize=lambda delta: overlay.post(
+                ("action", "bigger" if delta > 0 else "smaller")
+            ),
+            on_quit=lambda: overlay.post(("quit",)),
+        )
+        if not tray_ctrl.start():
+            tray_ctrl = None
+
+    log.info("悬浮字幕已启动：播放视频即可。右键托盘图标切换语言/退出，Ctrl+Alt+P 暂停，Ctrl+Alt+Q 退出")
     pipeline.start()
     try:
         overlay.run()
     except KeyboardInterrupt:
         pass
     finally:
+        if tray_ctrl is not None:
+            tray_ctrl.stop()
         pipeline.stop()
     return 0
 
@@ -395,13 +518,53 @@ def _apply_args(cfg: Config, args: argparse.Namespace) -> None:
         cfg.asr.partial = False
 
 
+def _exe_dir() -> Path | None:
+    """Directory of the frozen exe, or None when running from source."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return None
+
+
+def _ensure_std_streams() -> None:
+    """Windowed (--noconsole) builds have no stdout/stderr; give them a sink."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+def _frozen_log_path() -> Path:
+    exe_dir = _exe_dir() or Path.cwd()
+    try:
+        candidate = exe_dir / "livetrans.log"
+        with open(candidate, "a", encoding="utf-8"):
+            pass
+        return candidate
+    except OSError:
+        pass
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "livetrans"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "livetrans.log"
+
+
 def _setup_logging(verbose: bool) -> None:
     level = logging.DEBUG if verbose else logging.INFO
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%H:%M:%S"))
     root = logging.getLogger()
     root.handlers.clear()
-    root.addHandler(handler)
+    if getattr(sys, "frozen", False):
+        try:
+            path = _frozen_log_path()
+            fh = logging.FileHandler(path, encoding="utf-8")
+            fh.setFormatter(
+                logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+            )
+            root.addHandler(fh)
+        except Exception:  # noqa: BLE001
+            pass
+    if sys.stdout is not None:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%H:%M:%S"))
+        root.addHandler(handler)
     root.setLevel(level)
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
     logging.getLogger("urllib3").setLevel(logging.WARNING)

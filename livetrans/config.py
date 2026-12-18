@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -11,6 +13,8 @@ try:  # Python 3.11+
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10
     import tomli as tomllib
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -101,6 +105,8 @@ class Config:
 
     # Where the config file lives; used to resolve relative paths.
     base_dir: Path = field(default_factory=Path.cwd)
+    # Absolute path of the file this config was loaded from (None = defaults).
+    config_path: Path | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def load(cls, path: str | os.PathLike | None = None) -> "Config":
@@ -110,6 +116,7 @@ class Config:
             if not p.is_file():
                 raise FileNotFoundError(f"config file not found: {p}")
             cfg.base_dir = p.resolve().parent
+            cfg.config_path = p.resolve()
             with open(p, "rb") as f:
                 data = tomllib.load(f)
             cfg.merge(data)
@@ -117,6 +124,7 @@ class Config:
             default = Path.cwd() / "config.toml"
             if default.is_file():
                 cfg.base_dir = default.parent
+                cfg.config_path = default.resolve()
                 with open(default, "rb") as f:
                     cfg.merge(tomllib.load(f))
         return cfg
@@ -157,6 +165,60 @@ class Config:
         if not p.is_absolute():
             p = self.base_dir / p
         return p
+
+    def save_target(self, target: str) -> bool:
+        """Persist a newly selected target language into the TOML file.
+
+        Only the ``target`` value inside ``[translate]`` is rewritten, so the
+        user's comments and every other setting are preserved.  Returns True
+        when the value was written (False when there is no config file).
+        """
+        if self.config_path is None:
+            return False
+        try:
+            with open(self.config_path, encoding="utf-8", newline="") as f:
+                text = f.read()
+            new_text = set_target_in_toml(text, target)
+            if new_text != text:
+                with open(self.config_path, "w", encoding="utf-8", newline="") as f:
+                    f.write(new_text)
+            return True
+        except OSError as exc:
+            log.warning("无法把目标语言写回配置 %s: %s", self.config_path, exc)
+            return False
+
+
+def set_target_in_toml(text: str, target: str) -> str:
+    """Return *text* with ``[translate].target`` set to *target*.
+
+    Comments, formatting and every other key are kept untouched.
+    """
+    lines = text.splitlines(keepends=True)
+    in_translate = False
+    header_idx = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_translate = stripped == "[translate]"
+            if in_translate:
+                header_idx = i
+            continue
+        if in_translate and re.match(r"\s*target\s*=", line):
+            body = line.rstrip("\r\n")
+            eol = line[len(body):]
+            hash_pos = body.find("#")
+            comment = ("  " + body[hash_pos:].strip()) if hash_pos >= 0 else ""
+            lines[i] = f'target = "{target}"{comment}{eol}'
+            return "".join(lines)
+    if header_idx is not None:
+        if not lines[header_idx].endswith(("\n", "\r")):
+            lines[header_idx] += "\n"
+        lines.insert(header_idx + 1, f'target = "{target}"\n')
+        return "".join(lines)
+    if lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += "\n"
+    sep = "\n" if lines else ""
+    return "".join(lines) + f'{sep}[translate]\ntarget = "{target}"\n'
 
 
 def _coerce(annotation: Any, value: Any) -> Any:

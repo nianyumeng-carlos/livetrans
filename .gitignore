@@ -12,3 +12,8 @@ dist/
 models/
 samples/
 config.toml
+livetrans.log
+
+# PyInstaller build output (the exe itself is attached to GitHub Releases)
+livetrans.exe
+build_log.txt

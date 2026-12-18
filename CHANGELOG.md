@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 — 2026-12-18
+
+### 托盘与 exe
+
+- 新增系统托盘图标（`livetrans/tray.py`）：右键菜单可 **切换目标语言**（32 种，单选，立即生效并写回 `config.toml`）、暂停/继续、显示原文、字幕字号、退出；左键单击切换暂停。
+- 新增 `--no-tray` 参数；没有托盘时仍可用全局热键。
+- 同一时间只能运行一个实时实例（命名互斥量），重复启动会提示已在运行。
+- 新增 `livetrans.spec` 与 `scripts/build_entry.py`，可打包成单文件 `livetrans.exe`（无控制台窗口，自带图标）。exe 自动读取自身所在目录的 `config.toml` 与 `models\`，日志写入 exe 旁边的 `livetrans.log`。
+- 在 exe 旁边自动寻找 cuBLAS / cuDNN 运行库（`cuda\`、`nvidia\`、源码目录的 `.venv` 或 `LIVETRANS_CUDA_DIR`），找不到时退回 CPU。
+- 切换目标语言后，正在进行的旧译文会被丢弃，翻译上下文清空，不会串语言。
+- 修复 `os.add_dll_directory` 句柄未保留导致 CUDA DLL 目录可能提前失效的问题。
+
 ## 0.2.0 — 2026-12-18
 
 ### 多语言

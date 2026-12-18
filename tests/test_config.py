@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from livetrans.config import Config
+from livetrans.config import Config, set_target_in_toml
 
 
 def test_defaults() -> None:
@@ -64,3 +64,47 @@ def test_model_path_relative_to_config(tmp_path: Path) -> None:
     path.write_text('[asr]\nmodel_dir = "models"\n', encoding="utf-8")
     cfg = Config.load(path)
     assert cfg.model_path() == tmp_path.resolve() / "models"
+
+
+def test_set_target_in_toml_keeps_comments_and_layout() -> None:
+    text = (
+        "# top comment\n"
+        "[asr]\n"
+        'model = "auto"\n'
+        "\n"
+        "[translate]\n"
+        'provider = "google"\n'
+        'target = "zh-CN"  # 默认目标语言\n'
+        "\n"
+        "[overlay]\n"
+        "trans_size = 34\n"
+    )
+    out = set_target_in_toml(text, "en")
+    assert 'target = "en"  # 默认目标语言' in out
+    assert out.replace('target = "en"', 'target = "zh-CN"') == text
+
+
+def test_set_target_in_toml_adds_missing_parts() -> None:
+    out = set_target_in_toml('[asr]\nmodel = "auto"\n', "ja")
+    assert out == '[asr]\nmodel = "auto"\n\n[translate]\ntarget = "ja"\n'
+
+    out = set_target_in_toml('[translate]\nprovider = "google"\n', "ko")
+    assert out == '[translate]\ntarget = "ko"\nprovider = "google"\n'
+
+    assert set_target_in_toml("", "fr") == '[translate]\ntarget = "fr"\n'
+
+
+def test_save_target_persists_and_keeps_other_settings(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '# 我的配置\n[asr]\nmodel = "small"\n\n[translate]\nprovider = "google"\ntarget = "zh-CN"\n',
+        encoding="utf-8",
+    )
+    cfg = Config.load(path)
+    assert cfg.save_target("ja") is True
+    reloaded = Config.load(path)
+    assert reloaded.translate.target == "ja"
+    assert reloaded.asr.model == "small"
+    assert "# 我的配置" in path.read_text(encoding="utf-8")
+    # A config built from defaults has no file to write back to.
+    assert Config().save_target("en") is False
